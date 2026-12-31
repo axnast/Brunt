@@ -30,11 +30,12 @@ down before the first solver run. Never tune on a sealed case.
 | Elastic–plastic bar | hardening sweep, `H` from 5e8 to 2e10 | within 0.5% | **pass**, worst 0.0062% |
 | Elastic–plastic bar | `eps_p` vs closed form | within 1e-2 | **pass** 6e-4 |
 | Elastic–plastic bar | perfectly plastic (`H = 0`) saturates | within 1e-6 | **pass** exact |
-| Shell patch test | 6 rigid-body motions, regular + distorted | zero energy, zero force | not started |
-| Shell patch test | constant membrane strain, regular + distorted | exact | not started |
-| Shell patch test | constant bending and twist, regular / distorted / warped | see `docs/shell-patch-cases.md` | not started |
-| Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | not started |
-| Shell patch test | finite rotation, objectivity | see `docs/shell-patch-cases.md` | not started |
+| Shell patch test | 6 rigid-body motions, regular + distorted | zero energy, zero force | **pass** 1.7e-32 / 2.0e-15 |
+| Shell patch test | constant membrane strain, regular + distorted | exact | **pass** 6.96e-16 / 4.63e-16 |
+| Shell patch test | constant bending and twist, curvatures | ≤ 1e-6 / 1e-4 / 1e-3 relative | **pass** 4.07e-16 / 5.01e-9 / 4.00e-6 |
+| Shell patch test | transverse shear `Q` under pure bending | ≤ 1e-6 of `\|M\|/L` | **fail** 2.7e-3 regular, 2.8e-3 distorted, 8.9e0 warped |
+| Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | **pass** energy 0.427 EV, 6 modes |
+| Shell patch test | finite rotation, objectivity to `pi/2` | zero energy, zero force | **pass** 1.1e-31 / 4.4e-15 |
 | Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | not started |
 | Solid patch test | rigid-body motion, constant strain | TBD | not started |
 
@@ -225,6 +226,93 @@ First element attempted is **Belytschko–Tsay**. It is expected to fail case C 
 distorted and warped meshes. If it does, the failure is reported with a
 diagnosis and a proposed fix or replacement (MITC4, ANS shear, or a corrected
 co-rotational frame). Limits are not loosened to obtain a pass.
+
+### Case 4, as run
+
+The Belytschko–Tsay attempt was abandoned during implementation, before it was
+ever brought up to the full case set: its single-point in-plane integration
+cannot represent a constant membrane strain on a distorted mesh, which case B
+demands be exact. The element actually tested is a **co-rotational Mindlin Q4**
+with 2×2 membrane and bending integration and **MITC4** assumed transverse
+shear, in `src/shell_q4.rs`. Its co-rotational frame is the polar factor of the
+element-centre deformation gradient, built in global axes and completed to 3×3
+by its own normal column.
+
+Run with `cargo run --release --bin case4_shell_patch`. Meshes 4×4, distortion
+20% of element size (deterministic seed), warp `0.1 t`. `E = 68.5 GPa`,
+`nu = 0.3`, `t = 10 mm`, `L = 1 m`.
+
+| Case | Measure | Limit | Measured |
+| --- | --- | --- | --- |
+| A, regular | energy / `E V` | ≤ 1e-12 | 4.9e-48 … 2.7e-32 |
+| A, regular | force / `E A_el` | ≤ 1e-9 | 2.0e-31 … 2.0e-15 |
+| A, distorted | energy / `E V` | ≤ 1e-12 | 9.0e-33 … 4.1e-32 |
+| A, distorted | force / `E A_el` | ≤ 1e-9 | 3.1e-16 … 2.98e-15 |
+| B, regular | strain error | ≤ 1e-10 abs | 6.96e-16 |
+| B, regular | resultant error | ≤ 1e-8 rel | 2.68e-13 |
+| B, distorted | strain error | ≤ 1e-10 abs | 4.63e-16 |
+| B, distorted | resultant error | ≤ 1e-8 rel | 2.92e-13 |
+| C, regular | `kxx`, `kyy`, `kxy` error | ≤ 1e-6 rel | 2.7e-16, 4.1e-16, 4.1e-16 |
+| C, distorted | `kxx`, `kyy`, `kxy` error | ≤ 1e-4 rel | 3.5e-9, 5.0e-9, 7.8e-10 |
+| C, warped | `kxx`, `kyy`, `kxy` error | ≤ 1e-3 rel | 4.0e-6, 4.0e-6, 4.0e-6 |
+| C, regular | shear `Q / (\|M\|/L)` | ≤ 1e-6 | **2.7e-3** |
+| C, distorted | shear `Q / (\|M\|/L)` | ≤ 1e-6 | **2.8e-3** |
+| C, warped | shear `Q / (\|M\|/L)` | ≤ 1e-6 | **8.9e0** |
+| D | hourglass energy / `E V` | > 0 | 0.427 |
+| D | zero-energy modes, free 4×4 | exactly 6 | 6 |
+| E | energy / `E V`, `theta` to `pi/2` | ≤ 1e-10 | 3.1e-32 … 1.1e-31 |
+| E | force / `E A_el`, `theta` to `pi/2` | ≤ 1e-8 | 1.3e-15 … 4.4e-15 |
+
+**Case C's transverse shear sub-check fails. Reported, not worked around.**
+
+The three curvature rows pass on all three meshes, including warped. The shear
+row fails on all three. The diagnosis is specific and the element is not the
+cause:
+
+- The element's shear operator is **exactly zero** for a field that is
+  shear-free in its own local frame. Verified directly: prescribing
+  `w, theta_x, theta_y` from the constant-curvature field in local coordinates
+  and integrating `B_shear` returns `gamma = (0.0, 0.0)` bit-for-bit, and the
+  same for a warped element.
+- The frozen case defines the field in **global** coordinates and then reads it
+  through each element's co-rotational frame. Under bending the frame tilts by
+  `O(kappa)`, so the global field is not exactly a constant-curvature field in
+  the tilted frame; the difference appears as a shear strain.
+- That residual scales as `gamma proportional to kappa^3`, measured over
+  `kappa` from `1e-2` to `1e-6` on the regular mesh (`1.0e-3, 1.0e-5, 1.0e-7,
+  1.0e-9, 1.0e-11` at `gamma/kappa`). It is the cubic term of the exact
+  finite-rotation relation `dw/dx = -sin(theta)` against the linear measure
+  `gamma = dw/dx + theta`.
+- The limit is dimensional and the case amplifies by `C_s L / D = 3.5e4`, so
+  `Q/(M/L) <= 1e-6` demands `gamma/kappa <= 2.9e-11`. At the frozen
+  `kappa = 1e-4` the residual is `1.0e-7`, giving `2.7e-3`.
+
+So the failing row measures the interaction between a globally-defined test
+field and a large amplification factor, not a defect in the shear treatment.
+The frozen limit is left as it is. The fix belongs in the case definition, and
+the honest description is: define the bending field in each element's own frame,
+or measure `gamma/kappa` against a dimensionless limit, or state the case at a
+curvature where `kappa^3` is negligible. None of those were done here, because
+changing a frozen case after seeing results is exactly what this file forbids.
+
+**What the shell work did find, as real bugs.**
+
+1. A full 3×3 polar decomposition of a flat element's deformation gradient is
+   singular — the gradient has rank 2 — so the frame must be completed by the
+   normal column `c1 x c2`.
+2. Building the gradient by projecting deformed nodes onto the reference plane
+   turns an out-of-plane rotation into an in-plane stretch. It must be built in
+   global axes.
+3. Subtracting rotation *vectors* to make nodal rotations frame-relative is only
+   first-order correct and leaves an `O(kappa^3)` shear residual. Rotation
+   *matrices* must be composed: `f_cur^T (f_cur frame_ref^T)^T R_node ...`,
+   i.e. `Q^T R_node` re-expressed in the local basis.
+4. A single-point drilling penalty has rank 1 and leaves 3 spurious zero-energy
+   modes per element (9 zero modes for one element instead of 6). Penalising at
+   the four corners gives a full-rank constraint that still vanishes for a rigid
+   in-plane rotation.
+5. `acos` on the rotation-matrix trace is inaccurate near identity and sends the
+   near-`pi` branch into play for a zero rotation. Use `atan2(s, c)`.
 
 ### Why the limits are what they are
 

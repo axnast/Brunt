@@ -26,6 +26,10 @@ path = "src/bin/case2_wall.rs"
 name = "case3_plastic_bar"
 path = "src/bin/case3_plastic_bar.rs"
 
+[[bin]]
+name = "case4_shell_patch"
+path = "src/bin/case4_shell_patch.rs"
+
 [dependencies]
 
 [profile.release]
