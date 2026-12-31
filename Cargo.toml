@@ -1,0 +1,20 @@
+[package]
+name = "axn"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Open-source crash and impact simulation core"
+readme = "README.md"
+
+[lib]
+name = "axn"
+path = "src/lib.rs"
+
+[[bin]]
+name = "case1_bar"
+path = "src/bin/case1_bar.rs"
+
+[dependencies]
+
+[profile.release]
+debug = true
