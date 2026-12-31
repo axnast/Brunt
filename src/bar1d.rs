@@ -1,5 +1,5 @@
-//! One-dimensional two-node bar element with lumped mass and explicit
-//! central-difference time stepping.
+//! One-dimensional two-node bar element with lumped mass, explicit
+//! central-difference time stepping and penalty contact.
 //!
 //! # Element force
 //!
@@ -12,7 +12,7 @@
 //!
 //! That is the consistent (exact) element stiffness. The common shortcut of
 //! taking the strain rate from nodal velocities inside the element is only
-//! first-order and will not pass the convergence check in `docs/BENCHMARKS.md`.
+//! first-order and will not pass the convergence check in `BENCHMARKS.md`.
 //!
 //! # Mass
 //!
@@ -32,10 +32,17 @@
 //! u^(n+1)   = u^n       + dt * v^(n+1/2)
 //! ```
 //!
-//! Positions and velocities are offset by half a step, which is why the raw
-//! total energy oscillates even with no external work. The scheme is symplectic
-//! so the oscillation is bounded and the mean does not drift; see
-//! [`Bar1D::total_energy`] for how the scoreboard separates the two.
+//! Positions and velocities are offset by half a step. Energy evaluated from
+//! raw `(u, v)` therefore oscillates even in a perfectly conservative run; use
+//! [`Bar1D::total_energy`] (mid-step, same time level for both fields) whenever
+//! the number matters.
+//!
+//! # Contact
+//!
+//! [`Bar1D::wall`] puts a penalty spring at the left end against an immovable
+//! wall at `x = 0`. The spring is conservative, so it adds to the energy budget
+//! rather than dissipating, and it obeys its own stability limit:
+//! `dt < 2 / sqrt(k_pen / m_end)`.
 
 /// Constraint at the left end (`x = 0`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +86,11 @@ pub struct Bar1D {
     pub step: usize,
     /// Left-end constraint.
     pub left: LeftEnd,
+
+    /// Penalty stiffness (N/m) of a rigid wall at `x = 0`. `None` disables contact.
+    pub wall: Option<f64>,
+    /// Contact force magnitude on node 0 at the last step (N).
+    pub contact_force: f64,
 }
 
 impl Bar1D {
@@ -117,6 +129,8 @@ impl Bar1D {
             dt: 0.0,
             step: 0,
             left: LeftEnd::Fixed,
+            wall: None,
+            contact_force: 0.0,
         }
     }
 
@@ -135,17 +149,41 @@ impl Bar1D {
         (self.e_mod / self.density).sqrt()
     }
 
+    /// Median density `rho c A` (kg/m^2 s), the impedance the wall sees.
+    pub fn impedance(&self) -> f64 {
+        self.density * self.wave_speed() * self.area
+    }
+
     /// Stability limit `h / c` for the highest mode of the uniform mesh.
     ///
     /// The stiffest mode of a row of two-node bar elements with lumped mass sits
     /// at `omega = 2c/h` (complex conjugate pair at the Brillouin-zone edge), and
     /// symplectic Euler is stable for `dt * omega < 2`, so the bound is `h/c`.
-    /// The verification case steps at half of this.
     pub fn stability_dt(&self) -> f64 {
         self.h / self.wave_speed()
     }
 
-    /// Set the time step (s). Stepping before this is called is a no-op clock.
+    /// Stability limit imposed by the penalty spring, `2 / sqrt(k_pen / m_end)`.
+    ///
+    /// The end node carries the smallest lumped mass, so it governs.
+    pub fn contact_stability_dt(&self) -> Option<f64> {
+        self.wall.map(|k| {
+            let omega = (k / self.mass[0]).sqrt();
+            2.0 / omega
+        })
+    }
+
+    /// Time step that satisfies both the bar and the contact limit, at
+    /// `safety` times each bound.
+    pub fn safe_dt(&self, safety: f64) -> f64 {
+        let bar = safety * self.stability_dt();
+        match self.contact_stability_dt() {
+            Some(c) => bar.min(safety * c),
+            None => bar,
+        }
+    }
+
+    /// Set the time step (s).
     pub fn set_dt(&mut self, dt: f64) {
         assert!(dt > 0.0, "dt must be positive");
         self.dt = dt;
@@ -176,7 +214,8 @@ impl Bar1D {
         }
     }
 
-    /// Assemble internal nodal forces from the current displacements.
+    /// Assemble internal nodal forces from the current displacements, including
+    /// the penalty wall if one is active.
     pub fn assemble_internal_forces(&mut self) {
         self.f_int.fill(0.0);
         let k = self.k_axial;
@@ -185,13 +224,14 @@ impl Bar1D {
             self.f_int[e] -= f;
             self.f_int[e + 1] += f;
         }
-    }
 
-    /// Advance `steps` steps, pushing total energy into `history` after each.
-    pub fn advance_recording(&mut self, steps: usize, history: &mut EnergyHistory) {
-        for _ in 0..steps {
-            self.step();
-            history.push(self.time(), self.total_energy());
+        self.contact_force = 0.0;
+        if let Some(k_pen) = self.wall {
+            let penetration = (-self.u[0]).max(0.0);
+            self.contact_force = k_pen * penetration;
+            // Push node 0 in +x, away from the wall. Internal forces are
+            // subtracted from the update, so a negative entry accelerates +x.
+            self.f_int[0] -= self.contact_force;
         }
     }
 
@@ -227,16 +267,26 @@ impl Bar1D {
         }
     }
 
+    /// Advance `steps` steps, pushing mid-step energy into `history` after each.
+    pub fn advance_recording(&mut self, steps: usize, history: &mut EnergyHistory) {
+        for _ in 0..steps {
+            self.step();
+            history.push(self.time(), self.total_energy());
+        }
+    }
+
     /// Current time (s).
     pub fn time(&self) -> f64 {
         self.step as f64 * self.dt
     }
 
-    /// End of the interval currently being stepped. With staggered positions
-    /// and velocities, energy recorded during `advance_recording` is best
-    /// compared at this time.
-    pub fn time_end(&self) -> f64 {
-        (self.step as f64 + 0.5) * self.dt
+    /// Displacement at the half step, `u^(n+1/2) = u^(n+1) - dt/2 * v^(n+1/2)`.
+    ///
+    /// Velocities live at `n+1/2`, so this is the displacement field at the same
+    /// time level in a staggered scheme. Energy must be built from these, not
+    /// from the raw `u`.
+    pub fn u_mid(&self, i: usize) -> f64 {
+        self.u[i] - 0.5 * self.dt * self.v[i]
     }
 
     /// Kinetic energy from the staggered velocities (J).
@@ -249,23 +299,34 @@ impl Bar1D {
             .sum::<f64>()
     }
 
-    /// Elastic strain energy (J).
+    /// Elastic strain energy at the mid-step positions (J).
     pub fn strain_energy(&self) -> f64 {
         let mut se = 0.0;
         for e in 0..self.nel {
-            let du = self.u[e + 1] - self.u[e];
+            let du = self.u_mid(e + 1) - self.u_mid(e);
             se += 0.5 * self.k_axial * du * du;
         }
         se
     }
 
-    /// Total energy (J).
+    /// Energy stored in the penalty spring at the mid-step position (J).
+    pub fn contact_energy(&self) -> f64 {
+        match self.wall {
+            Some(k) => {
+                let p = (-self.u_mid(0)).max(0.0);
+                0.5 * k * p * p
+            }
+            None => 0.0,
+        }
+    }
+
+    /// Total energy (J) with velocities and displacements at the same time level.
     ///
-    /// Positions and velocities are half a step apart, so this quantity
-    /// oscillates at `O(omega * dt)` even in a perfectly conservative run. Use
-    /// [`EnergyHistory`] to separate that bounded oscillation from real drift.
+    /// Kinetic energy uses `v^(n+1/2)`; strain and contact energy use
+    /// `u^(n+1/2)`. Mixing the raw `u^(n+1)` with `v^(n+1/2)` produces a spurious
+    /// `O(dt)` offset that looks like drift.
     pub fn total_energy(&self) -> f64 {
-        self.kinetic_energy() + self.strain_energy()
+        self.kinetic_energy() + self.strain_energy() + self.contact_energy()
     }
 
     /// Largest nodal displacement magnitude (m).
@@ -276,6 +337,11 @@ impl Bar1D {
     /// Total axial momentum (kg m/s).
     pub fn momentum(&self) -> f64 {
         self.mass.iter().zip(&self.v).map(|(m, v)| m * v).sum()
+    }
+
+    /// Centre-of-mass velocity (m/s).
+    pub fn com_velocity(&self) -> f64 {
+        self.momentum() / self.mass.iter().sum::<f64>()
     }
 }
 
@@ -311,12 +377,27 @@ impl EnergyHistory {
         self.samples.push((t, e));
     }
 
+    /// Initial energy.
+    pub fn initial(&self) -> f64 {
+        self.initial
+    }
+
     /// Half the peak-to-peak swing relative to the initial energy.
     pub fn oscillation(&self) -> f64 {
         if self.initial == 0.0 {
             return 0.0;
         }
         0.5 * (self.max - self.min) / self.initial.abs()
+    }
+
+    /// Largest absolute deviation from the initial energy, relative.
+    pub fn max_deviation(&self) -> f64 {
+        if self.initial == 0.0 {
+            return 0.0;
+        }
+        let lo = (self.min - self.initial).abs();
+        let hi = (self.max - self.initial).abs();
+        lo.max(hi) / self.initial.abs()
     }
 
     /// Difference between the last and first sample, relative to the first.
@@ -350,6 +431,15 @@ impl EnergyHistory {
         let slope = num / den;
         let t_end = self.samples[n - 1].0;
         (slope * t_end).abs() / self.initial.abs()
+    }
+
+    /// Maximum energy over the samples taken in `[t0, t1]` (inclusive).
+    pub fn max_in(&self, t0: f64, t1: f64) -> Option<f64> {
+        self.samples
+            .iter()
+            .filter(|(t, _)| *t >= t0 && *t <= t1)
+            .map(|(_, e)| *e)
+            .reduce(f64::max)
     }
 }
 

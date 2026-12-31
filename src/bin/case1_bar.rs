@@ -133,7 +133,7 @@ fn run_case(exact: &FixedFreeMode1, nel: usize, cfl: f64, steps: usize) -> (f64,
     let mut ehist = EnergyHistory::new(bar.total_energy());
     for _ in 0..steps {
         bar.step();
-        ehist.push(bar.time_end(), bar.total_energy());
+        ehist.push(bar.time(), bar.total_energy());
     }
 
     let t_end = bar.time();
