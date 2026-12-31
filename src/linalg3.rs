@@ -225,6 +225,52 @@ pub fn count_small_eigenvalues(a: &[f64], n: usize, tol_rel: f64) -> usize {
 ///
 /// `b` is stored row-major as `b[row * 6 + col]`, `row` running over the 24
 /// nodal dofs and `col` over the 6 generalised strains.
+/// Solve `A x = b` for a symmetric positive-definite `A`, by Cholesky.
+///
+/// `a` is `n x n` row-major and is overwritten. Returns `None` if `A` is not
+/// positive definite, which for these verification patches means the boundary
+/// conditions left a mechanism rather than that the element is wrong.
+#[allow(clippy::needless_range_loop)]
+pub fn cholesky_solve(a: &mut [f64], b: &[f64], n: usize) -> Option<Vec<f64>> {
+    // Lower triangle, in place.
+    for j in 0..n {
+        let mut d = a[j * n + j];
+        for k in 0..j {
+            d -= a[j * n + k] * a[j * n + k];
+        }
+        if d <= 0.0 {
+            return None;
+        }
+        let l = d.sqrt();
+        a[j * n + j] = l;
+        for i in (j + 1)..n {
+            let mut s = a[i * n + j];
+            for k in 0..j {
+                s -= a[i * n + k] * a[j * n + k];
+            }
+            a[i * n + j] = s / l;
+        }
+    }
+    // Forward substitution L y = b.
+    let mut y = b.to_vec();
+    for i in 0..n {
+        let mut s = y[i];
+        for k in 0..i {
+            s -= a[i * n + k] * y[k];
+        }
+        y[i] = s / a[i * n + i];
+    }
+    // Back substitution L^T x = y.
+    for i in (0..n).rev() {
+        let mut s = y[i];
+        for k in (i + 1)..n {
+            s -= a[k * n + i] * y[k];
+        }
+        y[i] = s / a[i * n + i];
+    }
+    Some(y)
+}
+
 #[allow(clippy::needless_range_loop)]
 pub fn bt_d_b(b: &[f64], d: &[f64; 36], weight: f64, k: &mut [f64]) {
     // db = D * B, 6 x 24

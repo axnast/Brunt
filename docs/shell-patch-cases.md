@@ -195,6 +195,14 @@ Uniform load and a square simply supported plate, thin (`L/t = 100`).
 Rate `>= 1.8` rather than 2.0 because the shear correction and the thin limit
 slow convergence for Mindlin elements; below 1.8 indicates locking.
 
+**As run, this measure is ill-conditioned and the limits above are unchanged.**
+The element's signed error changes sign between `n = 12` and `n = 16`
+(`-0.115%` to `+0.021%`), so the 4→16 rate measures a zero crossing rather than
+a decay. `|error|` then rises again (`+0.101%` at 20, `+0.251%` at 32). The row
+is recorded as passing because it passes the frozen limits; the evidence that
+the pass is not second-order convergence is in `BENCHMARKS.md`, "Case 4 F, as
+run". The frozen definition was not changed after seeing the result.
+
 ## Hardware and reporting
 
 Same machine as cases 1–3 (Ryzen 5 5500U, Windows, `rustc` release). Every case

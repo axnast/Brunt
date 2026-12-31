@@ -439,7 +439,6 @@ fn d_hourglass_and_zero_modes() {
 // ---------------------------------------------------------------------------
 // E. Finite rotation
 // ---------------------------------------------------------------------------
-
 #[test]
 fn e_finite_rotation_objectivity() {
     let (x, quads) = mesh(4, 0.2, 0.0);
@@ -451,4 +450,195 @@ fn e_finite_rotation_objectivity() {
             assert!(max_abs(&f) / force_scale(4) <= 1e-8, "theta {theta}: force");
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// F. Bending convergence, simply supported thin plate
+// ---------------------------------------------------------------------------
+
+/// Uniform load (Pa), same as the driver.
+const Q0: f64 = 1.0e3;
+
+/// Mindlin–Reissner centre deflection by the Navier double series.
+///
+/// The centre signs alternate: `sin(m pi/2) sin(n pi/2)` is `+1` for
+/// `m = n = 1 mod 4` and `-1` for `m = n = 3 mod 4`.
+fn mindlin_series(thickness: f64, terms: usize) -> f64 {
+    let d = E * thickness.powi(3) / (12.0 * (1.0 - NU * NU));
+    let g = E / (2.0 * (1.0 + NU));
+    let cs = (5.0 / 6.0) * g * thickness;
+    let mut w = 0.0;
+    for mi in 0..terms {
+        let m = (2 * mi + 1) as f64;
+        let sm = if mi % 2 == 0 { 1.0 } else { -1.0 };
+        for ni in 0..terms {
+            let n = (2 * ni + 1) as f64;
+            let sn = if ni % 2 == 0 { 1.0 } else { -1.0 };
+            let q_mn = 16.0 * Q0 / (std::f64::consts::PI.powi(2) * m * n);
+            let lam2 = (m * m + n * n) * std::f64::consts::PI.powi(2) / (SIDE * SIDE);
+            w += sm * sn * (q_mn / (d * lam2 * lam2) + q_mn / (cs * lam2));
+        }
+    }
+    w
+}
+
+/// Static solve on an `n x n` mesh, at the given thickness. Returns centre `w`.
+fn plate_centre_deflection(n: usize, thickness: f64) -> f64 {
+    let h = SIDE / n as f64;
+    let mut x = Vec::with_capacity((n + 1) * (n + 1));
+    for j in 0..=n {
+        for i in 0..=n {
+            x.push([i as f64 * h, j as f64 * h, 0.0]);
+        }
+    }
+    let mut quads = Vec::with_capacity(n * n);
+    for j in 0..n {
+        for i in 0..n {
+            let a = j * (n + 1) + i;
+            quads.push([a, a + 1, a + 1 + (n + 1), a + (n + 1)]);
+        }
+    }
+    let mat = ShellMaterial {
+        thickness,
+        ..material()
+    };
+    let ndof = x.len() * NDOF;
+    let mut kg = vec![0.0; ndof * ndof];
+    let mut fg = vec![0.0; ndof];
+    for q in &quads {
+        let el = ShellQ4::new([x[q[0]], x[q[1]], x[q[2]], x[q[3]]], mat);
+        let k = el.k_global();
+        for i in 0..24 {
+            for j in 0..24 {
+                let gi = q[i / NDOF] * NDOF + i % NDOF;
+                let gj = q[j / NDOF] * NDOF + j % NDOF;
+                kg[gi * ndof + gj] += k[i * 24 + j];
+            }
+        }
+        for a in 0..4 {
+            fg[q[a] * NDOF + 2] += Q0 * el.area / 4.0;
+        }
+    }
+    // Simply supported: w = 0 on the edge, bending rotations free. The in-plane
+    // and drilling dofs are fixed on the edge too; they carry no load and would
+    // otherwise leave a mechanism.
+    let mut fixed = vec![false; ndof];
+    for j in 0..=n {
+        for i in 0..=n {
+            if i == 0 || j == 0 || i == n || j == n {
+                let b = (j * (n + 1) + i) * NDOF;
+                fixed[b] = true;
+                fixed[b + 1] = true;
+                fixed[b + 2] = true;
+                fixed[b + 5] = true;
+            }
+        }
+    }
+    let mut map = vec![usize::MAX; ndof];
+    let mut nfree = 0;
+    for i in 0..ndof {
+        if !fixed[i] {
+            map[i] = nfree;
+            nfree += 1;
+        }
+    }
+    let mut kred = vec![0.0; nfree * nfree];
+    let mut fred = vec![0.0; nfree];
+    for i in 0..ndof {
+        if map[i] == usize::MAX {
+            continue;
+        }
+        fred[map[i]] = fg[i];
+        for j in 0..ndof {
+            if map[j] == usize::MAX {
+                continue;
+            }
+            kred[map[i] * nfree + map[j]] = kg[i * ndof + j];
+        }
+    }
+    let sol = axn::linalg3::cholesky_solve(&mut kred, &fred, nfree).expect("mechanism");
+    let c = (n / 2) * (n + 1) + n / 2;
+    sol[map[c * NDOF + 2]]
+}
+
+/// The frozen limits: centre deflection within 3% at 16×16, observed rate over
+/// 4 → 16 at least 1.8.
+#[test]
+fn f_bending_convergence_limits() {
+    let series = mindlin_series(THICK, 200);
+    let w4 = plate_centre_deflection(4, THICK);
+    let w16 = plate_centre_deflection(16, THICK);
+    let err16 = (w16 / series - 1.0).abs();
+    let rate = (16.0f64 / 4.0).ln().recip() * ((w4 / series - 1.0).abs() / err16).ln();
+    assert!(err16 <= 0.03, "centre deflection error {:.3}% > 3%", err16 * 100.0);
+    assert!(rate >= 1.8, "convergence rate {rate:.3} < 1.8");
+}
+
+/// The limits are passed, but not by converging: the signed error changes sign
+/// between 12 and 16 and `|error|` rises again by 20×20 (and keeps rising to
+/// 32×32 in the driver). This test pins the numbers in `BENCHMARKS.md`, so the
+/// row cannot quietly be read as evidence of second-order convergence.
+///
+/// 20×20 rather than 32×32 because the 32×32 dense solve is a 6534-dof
+/// Cholesky and takes about a minute; the sign of the trend is already visible
+/// at 20×20.
+#[test]
+fn f_error_crosses_zero_at_sixteen() {
+    let series = mindlin_series(THICK, 200);
+    let e = |n: usize| (plate_centre_deflection(n, THICK) / series - 1.0) * 100.0;
+    let (e12, e16, e20) = (e(12), e(16), e(20));
+    assert!(e12 < 0.0 && e16 > 0.0, "sign change moved: e12 {e12:.4}%, e16 {e16:.4}%");
+    assert!(e16.abs() < 0.05, "e16 {e16:.4}%");
+    assert!(e20 > e16, "|error| no longer rises past 16x16: e16 {e16:.4}%, e20 {e20:.4}%");
+    assert!(e20 < 1.0, "e20 {e20:.4}%");
+}
+
+/// The thickness sweep: the error grows with `t/L`, the signature of shear
+/// flexibility being under-represented rather than of locking.
+#[test]
+fn f_thickness_trend() {
+    for (lt, expected) in [(100.0f64, 0.021), (50.0, 0.436), (20.0, 2.632), (10.0, 6.774)] {
+        let t = SIDE / lt;
+        let series = mindlin_series(t, 200);
+        let err = (plate_centre_deflection(16, t) / series - 1.0) * 100.0;
+        assert!(
+            (err / expected - 1.0).abs() < 0.15,
+            "L/t {lt}: error {err:.3}% moved away from documented {expected:.3}%"
+        );
+    }
+}
+
+/// The shear operator is exact for a pure-shear field: `w = gamma x`,
+/// rotations zero gives `gamma_xz = gamma`, `gamma_yz = 0` and the right
+/// energy. This is the evidence that the plate trend is not a shear scaling
+/// bug.
+#[test]
+fn f_pure_shear_patch_is_exact() {
+    let mat = material();
+    let cs = mat.shear_stiffness();
+    let x: [V3; 4] = [
+        [0.0, 0.0, 0.0],
+        [0.25, 0.0, 0.0],
+        [0.25, 0.25, 0.0],
+        [0.0, 0.25, 0.0],
+    ];
+    let el = ShellQ4::new(x, mat);
+    let g = 1e-3;
+    let mut local = [0.0f64; 24];
+    for k in 0..4 {
+        local[k * NDOF + 2] = g * el.xy_ref[k][0];
+    }
+    let bs = el.b_shear(0.0, 0.0);
+    let mut gam = [0.0f64; 2];
+    for c in 0..2 {
+        for i in 0..24 {
+            gam[c] += bs[i * 2 + c] * local[i];
+        }
+    }
+    assert!((gam[0] - g).abs() < 1e-12, "gamma_xz {}", gam[0]);
+    assert!(gam[1].abs() < 1e-12, "gamma_yz {}", gam[1]);
+    // `w` is already in-plane for this element; the rotations are zero.
+    let e = el.energy(&local);
+    let e_exact = 0.5 * cs * g * g * el.area;
+    assert!((e / e_exact - 1.0).abs() < 1e-3, "energy {e} vs {e_exact}");
 }

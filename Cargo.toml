@@ -30,6 +30,10 @@ path = "src/bin/case3_plastic_bar.rs"
 name = "case4_shell_patch"
 path = "src/bin/case4_shell_patch.rs"
 
+[[bin]]
+name = "case4_plate_bending"
+path = "src/bin/case4_plate_bending.rs"
+
 [dependencies]
 
 [profile.release]

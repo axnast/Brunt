@@ -36,7 +36,7 @@ down before the first solver run. Never tune on a sealed case.
 | Shell patch test | transverse shear `Q` under pure bending | ≤ 1e-6 of `\|M\|/L` | **fail** 2.7e-3 regular, 2.8e-3 distorted, 8.9e0 warped |
 | Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | **pass** energy 0.427 EV, 6 modes |
 | Shell patch test | finite rotation, objectivity to `pi/2` | zero energy, zero force | **pass** 1.1e-31 / 4.4e-15 |
-| Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | not started |
+| Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | **pass, qualified** 0.021% at 16×16, rate 3.38 — see the qualification below |
 | Solid patch test | rigid-body motion, constant strain | TBD | not started |
 
 Hardware for the rows above: Ryzen 5 5500U, 16 GB, Windows, `rustc 1.99.0`,
@@ -313,6 +313,96 @@ changing a frozen case after seeing results is exactly what this file forbids.
    in-plane rotation.
 5. `acos` on the rotation-matrix trace is inaccurate near identity and sends the
    near-`pi` branch into play for a zero rotation. Use `atan2(s, c)`.
+
+### Case 4 F, as run — the row passes, and the pass is not what it looks like
+
+Run with `cargo run --release --bin case4_plate_bending`. Simply supported
+square plate, `L = 1 m`, `t = 10 mm`, `L/t = 100`, `E = 68.5 GPa`, `nu = 0.3`,
+`kappa = 5/6`, uniform load `q = 1 kN/m^2`, static solve by Cholesky on the
+reduced stiffness. Boundary: `w = 0` on the four edges, bending rotations free;
+the in-plane and drilling dofs are fixed on the edge too, because they carry no
+load and would otherwise leave a mechanism. The reference is the Mindlin–
+Reissner Navier double series, `200 x 200` odd terms, evaluated in closed form.
+
+The frozen limits are met:
+
+| Measure | Limit | Measured |
+| --- | --- | --- |
+| Centre deflection at 16×16 vs series | ≤ 3% | 0.021% |
+| Observed rate, 4 → 16 | ≥ 1.8 | 3.381 |
+
+**The verdict is not evidence of second-order convergence, and it should not be
+read as one.**
+
+| `n` | centre `w` (m) | signed error |
+| --- | --- | --- |
+| 4 | 6.33324262e-4 | −2.2557% |
+| 8 | 6.45086489e-4 | −0.4404% |
+| 12 | 6.47196140e-4 | −0.1148% |
+| 16 | 6.48074418e-4 | **+0.0208%** |
+| 20 | 6.48599730e-4 | +0.1019% |
+| 24 | 6.48983091e-4 | +0.1610% |
+| 32 | 6.49566300e-4 | +0.2510% |
+
+- The signed error **changes sign between 12 and 16**. The 4 → 16 rate of 3.38
+  is the rate at which a sequence crosses zero, not an error decay rate. A
+  genuine second-order element would give 2.0 and a monotone `|error|`; this
+  gives neither.
+- `|error|` is **not monotone**: it falls to 0.02% at 16×16 and then rises
+  again to 0.25% at 32×32. The finest mesh sits above the series, not on it.
+- So the 3% limit at 16×16 is passed by the error being *near its zero
+  crossing* at that particular mesh, not by the discretisation being accurate.
+  This is a superconvergence point of the element, and a single-point check at
+  `n = 16` cannot distinguish it from real convergence.
+
+**The trend underneath.** A thickness sweep at `n = 16` (same series, same
+truncation) shows the error is not small in a way that survives leaving the
+thin limit:
+
+| `L/t` | FE (m) | series (m) | error |
+| --- | --- | --- | --- |
+| 100 | 6.480744e-4 | 6.479398e-4 | +0.021% |
+| 50 | 8.147225e-5 | 8.111831e-5 | +0.436% |
+| 20 | 5.386059e-6 | 5.247945e-6 | +2.632% |
+| 10 | 7.273009e-7 | 6.811597e-7 | +6.774% |
+
+The error grows with `t/L`, which is the signature of the shear flexibility
+being under-represented relative to the Mindlin series, not of locking. Locking
+would give an `O(1)` error at `L/t = 100`; the FE gives 0.02%. It is a real,
+small, `O(t^2/L^2)` modelling difference between this MITC4 implementation and
+the Mindlin–Reissner series, and it is reported here rather than hidden by the
+3% limit.
+
+**What was ruled out.**
+
+- **Not a shear-stiffness scaling bug.** A pure-shear patch on a regular
+  element (`w = gamma x`, rotations zero) returns `gamma = (1.000000e-3, 0)`
+  and energy within 0.0002% of `0.5 C_s gamma^2 A`. The MITC4 amplitude is
+  correct.
+- **Not the solver.** Relative residual of the reduced system is 8.3e-13 at
+  `n = 4`, 5.9e-11 at `n = 16`, 1.8e-10 at `n = 24`; diagonal ratio grows only
+  to 3.6e6. The 32×32 rise is a model trend, not conditioning.
+- **Not the boundary condition.** With shear flexibility removed (`kappa` set
+  to 1e6) the FE converges to the Kirchhoff limit `6.4723e-4` (measured
+  `6.4740e-4` at `n = 32`, 0.03% above). The soft-support constraint set is the
+  one the series assumes. A hard support (`theta_y = 0` on the `x` edges,
+  `theta_x = 0` on the `y` edges) gives a clamped-plate answer, −69%, and is
+  not what a Mindlin simple support means.
+- **Two driver bugs were found and fixed while building this row**, both of
+  which would have produced a false result: fixing *all six* dofs on the edge
+  models a clamped plate (0.00126 vs 0.00406 of `q a^4 / D`), and the Navier
+  series needs the alternating `sin(m pi/2) sin(n pi/2)` signs at the centre —
+  taking every term as `+1` gives `0.00429 q a^4 / D` instead of the classical
+  `0.00406`, a 5.7% error large enough to hide inside the pass/fail threshold.
+
+**Why the limit is not changed.** The row is recorded as passing, because it
+passes the limits that were frozen before the code existed. The qualification is
+that the measure is ill-conditioned at `n = 16`: a zero crossing of the error
+satisfies "≤ 3% at 16×16" and inflates "rate ≥ 1.8" at the same time. A
+better-conditioned row would use `|error|` at the finest mesh, or the
+thickness-sweep trend, or a norm over the whole plate rather than the centre
+point. None of those were substituted, because the case is frozen; the numbers
+that show the problem are in the table above.
 
 ### Why the limits are what they are
 
