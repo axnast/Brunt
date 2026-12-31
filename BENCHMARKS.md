@@ -30,7 +30,12 @@ down before the first solver run. Never tune on a sealed case.
 | Elastic–plastic bar | hardening sweep, `H` from 5e8 to 2e10 | within 0.5% | **pass**, worst 0.0062% |
 | Elastic–plastic bar | `eps_p` vs closed form | within 1e-2 | **pass** 6e-4 |
 | Elastic–plastic bar | perfectly plastic (`H = 0`) saturates | within 1e-6 | **pass** exact |
-| Shell patch test | rigid-body motion, constant strain | TBD | not started |
+| Shell patch test | 6 rigid-body motions, regular + distorted | zero energy, zero force | not started |
+| Shell patch test | constant membrane strain, regular + distorted | exact | not started |
+| Shell patch test | constant bending and twist, regular / distorted / warped | see `docs/shell-patch-cases.md` | not started |
+| Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | not started |
+| Shell patch test | finite rotation, objectivity | see `docs/shell-patch-cases.md` | not started |
+| Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | not started |
 | Solid patch test | rigid-body motion, constant strain | TBD | not started |
 
 Hardware for the rows above: Ryzen 5 5500U, 16 GB, Windows, `rustc 1.99.0`,
@@ -157,6 +162,25 @@ Closed form at `eps = 0.02`: `sigma = 216.8345 MPa`, `eps_p = 1.683453e-2`.
 | `eps_p` vs closed form | 1.684198e-2 | 4.4e-4 |
 | `H = 0` saturation | 200.000 MPa | exact |
 
+**Disclosure: the loading rate was chosen after initial runs.** The first runs
+used ramps of `100 L/c` and `25 L/c` and produced stress errors near 0.1% with
+strain spreads around 1e-2. The ramp was then lengthened to `2000 L/c` to put
+the inertial oscillation below the limit set for the other cases. The *limits*
+were also fixed at that point: 0.5% stress, 1e-2 strain spread, 1e-3 energy
+balance. Both decisions were made by observing runs, not before them, so the
+case is not a blind pre-registered test. The load-rate sweep below is published
+so anyone can see how the choice trades cost against error.
+
+**Disclosure: the `H = 0` localisation is mesh-dependent.** With perfectly
+plastic material the strain concentrates in whichever element yields first, at
+a location set by mesh discretisation and floating-point asymmetry. The reported
+"peak strain 0.178 against mean 0.02" is one realisation on a 50-element mesh,
+not a physical prediction. Under refinement the localisation zone narrows and
+the peak strain diverges as `nel -> oo`; the problem is ill-posed without a
+regularising mechanism (rate dependence, gradient term, or imperfection). Only
+the *saturation* of stress at `sigma_y0` is a mesh-independent claim, and only
+that is asserted in the pass/fail table.
+
 **Load-rate sweep.** Loading fast excites the bar's axial modes, so strain is not
 uniform and the stress oscillates. That is physics, and the case quantifies it
 instead of hiding it. With `nel = 50`:
@@ -171,16 +195,36 @@ instead of hiding it. With `nel = 50`:
 The reported case uses `2000 L/c`; the sweep shows what a faster run costs.
 
 **Perfectly plastic limit.** With `H = 0` the stress saturates exactly at
-`sigma_y0`, and strain concentrates in one element (peak 0.178 against mean
-0.02). That is the physical instability of a perfectly plastic bar under
-displacement control, not a solver artefact. It is reported, not asserted
-uniform.
+`sigma_y0`. Strain localises, as described above. The localisation is reported,
+not asserted uniform.
 
 **Unloading.** Load to `eps = 0.02`, then unload halfway into the elastic
 window. `eps_p` stays frozen (relative change 2e-4) and the stress matches
 `E (eps - eps_p)` to 0.074%. Note the elastic window in reverse is narrow: the
 material re-yields once `E (eps - eps_p) = -(sigma_y0 + H alpha)`, which is why
 the check targets the middle of that window rather than zero strain.
+
+### Case 4, shell patch tests — limits frozen before implementation
+
+The cases and limits live in [`docs/shell-patch-cases.md`](docs/shell-patch-cases.md)
+and were committed **before** any shell element code was written. Summary of
+what is gated:
+
+- 4-node shell in 3D, 6 DOF per node (`u, v, w, theta_x, theta_y, theta_z`).
+- Six rigid-body motions (translation and finite rotation), regular and
+  distorted meshes: zero strain energy, zero internal force.
+- Constant membrane strain: exact on regular and distorted meshes.
+- Constant bending and twist: regular ≤ 1e-6 relative, distorted ≤ 1e-4,
+  warped ≤ 1e-3, on the moment resultants against Mindlin–Reissner theory.
+- Hourglass: pattern must have positive energy; free patch has exactly 6
+  zero-energy modes.
+- Finite rotation to `pi/2` rad: zero energy, objectivity, shape preserved.
+- Thin-plate bending convergence: ≤ 3% at 16×16, observed rate ≥ 1.8.
+
+First element attempted is **Belytschko–Tsay**. It is expected to fail case C on
+distorted and warped meshes. If it does, the failure is reported with a
+diagnosis and a proposed fix or replacement (MITC4, ANS shear, or a corrected
+co-rotational frame). Limits are not loosened to obtain a pass.
 
 ### Why the limits are what they are
 
