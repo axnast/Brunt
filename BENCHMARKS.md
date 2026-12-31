@@ -37,7 +37,13 @@ down before the first solver run. Never tune on a sealed case.
 | Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | **pass** energy 0.427 EV, 6 modes |
 | Shell patch test | finite rotation, objectivity to `pi/2` | zero energy, zero force | **pass** 1.1e-31 / 4.4e-15 |
 | Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | **pass, qualified** 0.021% at 16×16, rate 3.38 — see the qualification below |
-| Solid patch test | rigid-body motion, constant strain | TBD | not started |
+| Solid patch test | 6 rigid-body motions, `theta` to `pi/2`, regular + distorted | zero energy, zero force | not started |
+| Solid patch test | constant strain, uniaxial / biaxial / shear / triaxial | exact, regular + distorted | not started |
+| Solid patch test | pure dilation | exact, zero deviatoric | not started |
+| Solid patch test | spurious modes, free `2^3` and `3^3` | exactly 6 | not started |
+| Solid patch test | hourglass energy, reduced scheme | `> 0` | not started |
+| Solid patch test | convergence, manufactured solution | order 1.9 – 2.1, `<= 1e-3` at `16^3` | not started |
+| Solid patch test | near-incompressible, `nu = 0.4999` | `<= 5%`, locking ratio `>= 0.8` | not started |
 
 Hardware for the rows above: Ryzen 5 5500U, 16 GB, Windows, `rustc 1.99.0`,
 release build.
@@ -204,6 +210,19 @@ window. `eps_p` stays frozen (relative change 2e-4) and the stress matches
 `E (eps - eps_p)` to 0.074%. Note the elastic window in reverse is narrow: the
 material re-yields once `E (eps - eps_p) = -(sigma_y0 + H alpha)`, which is why
 the check targets the middle of that window rather than zero strain.
+
+### Case 5, solid patch tests — limits frozen before implementation
+
+Cases and pass limits are in `docs/solid-patch-cases.md`, committed before the
+element exists. Element: 8-node trilinear hexahedron (hex8), 3 dof per node,
+isoparametric. Integration scheme is part of each row's label: **F** = 2×2×2
+Gauss, **R** = 1-point with hourglass control. Material `E = 68.5 GPa`,
+`nu = 0.3`, unit cube, 20% distortion, deterministic seed.
+
+Rows A–F: rigid-body motion to `pi/2`; constant strain (uniaxial, biaxial,
+shear, triaxial) on regular and distorted meshes; pure dilation; spurious modes
+and hourglass energy; convergence on a manufactured solution; near-incompressible
+response.
 
 ### Case 4, shell patch tests — limits frozen before implementation
 
