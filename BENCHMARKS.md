@@ -24,7 +24,12 @@ down before the first solver run. Never tune on a sealed case.
 | 1D elastic bar, rigid-wall impact | contact duration | within 1% of `2L/c` | **pass** +0.375% |
 | 1D elastic bar, rigid-wall impact | rebound velocity of centre of mass | within 1% of `v0` | **pass** −0.301% |
 | 1D elastic bar, rigid-wall impact | mesh and penalty refinement | errors shrink | **pass** |
-| Elastic–plastic bar (J2, uniaxial) | vs. closed form | TBD | not started |
+| Elastic–plastic bar (J2, uniaxial) | stress vs bilinear closed form, `nel = 100` | within 0.5% | **pass** 0.0043% |
+| Elastic–plastic bar | strain spread across elements, `nel = 100` | ≤ 1e-2 | **pass** 1.29e-3 |
+| Elastic–plastic bar | energy balance `KE + SE + Wp = W_ext` | ≤ 1e-3 | **pass** 2.30e-5 |
+| Elastic–plastic bar | hardening sweep, `H` from 5e8 to 2e10 | within 0.5% | **pass**, worst 0.0062% |
+| Elastic–plastic bar | `eps_p` vs closed form | within 1e-2 | **pass** 6e-4 |
+| Elastic–plastic bar | perfectly plastic (`H = 0`) saturates | within 1e-6 | **pass** exact |
 | Shell patch test | rigid-body motion, constant strain | TBD | not started |
 | Solid patch test | rigid-body motion, constant strain | TBD | not started |
 
@@ -135,6 +140,47 @@ implementation:**
    discrete samples, so the error floor is roughly `dt / (2L/c)` — around 0.03%
    at the reference settings. The values above approach that floor from above,
    which is the expected shape.
+
+### Case 3, as run
+
+Bar `L = 0.5 m`, `A = 1 cm^2`, same aluminium, `E = 68.5 GPa`, `sigma_y0 = 200 MPa`,
+`H = 1 GPa` (linear isotropic hardening), displacement control at the free end.
+Ramp length `2000 L/c`, final strain `eps = 0.02`.
+
+Closed form at `eps = 0.02`: `sigma = 216.8345 MPa`, `eps_p = 1.683453e-2`.
+
+| Measure | Value | Error |
+| --- | --- | --- |
+| stress, `nel = 100` | 216.844 MPa | +0.0043% |
+| strain spread, `nel = 100` | 1.29e-3 | — |
+| energy balance `KE + SE + Wp = W_ext` | 2.30e-5 | — |
+| `eps_p` vs closed form | 1.684198e-2 | 4.4e-4 |
+| `H = 0` saturation | 200.000 MPa | exact |
+
+**Load-rate sweep.** Loading fast excites the bar's axial modes, so strain is not
+uniform and the stress oscillates. That is physics, and the case quantifies it
+instead of hiding it. With `nel = 50`:
+
+| Ramp (`L/c`) | stress err % | strain spread |
+| --- | --- | --- |
+| 100 | −0.097 | 1.69e-2 |
+| 500 | −0.018 | 6.65e-3 |
+| 2000 | +0.003 | 9.53e-4 |
+| 10000 | −0.0002 | 5.71e-5 |
+
+The reported case uses `2000 L/c`; the sweep shows what a faster run costs.
+
+**Perfectly plastic limit.** With `H = 0` the stress saturates exactly at
+`sigma_y0`, and strain concentrates in one element (peak 0.178 against mean
+0.02). That is the physical instability of a perfectly plastic bar under
+displacement control, not a solver artefact. It is reported, not asserted
+uniform.
+
+**Unloading.** Load to `eps = 0.02`, then unload halfway into the elastic
+window. `eps_p` stays frozen (relative change 2e-4) and the stress matches
+`E (eps - eps_p)` to 0.074%. Note the elastic window in reverse is narrow: the
+material re-yields once `E (eps - eps_p) = -(sigma_y0 + H alpha)`, which is why
+the check targets the middle of that window rather than zero strain.
 
 ### Why the limits are what they are
 

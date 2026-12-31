@@ -15,12 +15,16 @@ name = "case1_bar"
 path = "src/bin/case1_bar.rs"
 
 [[bin]]
+name = "case1_long_run"
+path = "src/bin/case1_long_run.rs"
+
+[[bin]]
 name = "case2_wall"
 path = "src/bin/case2_wall.rs"
 
 [[bin]]
-name = "case1_long_run"
-path = "src/bin/case1_long_run.rs"
+name = "case3_plastic_bar"
+path = "src/bin/case3_plastic_bar.rs"
 
 [dependencies]
 

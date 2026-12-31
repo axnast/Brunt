@@ -12,7 +12,7 @@ yet, and nothing here is fit for safety certification.
 | Stage | State |
 | --- | --- |
 | 0. Scoreboard | Started — [`BENCHMARKS.md`](BENCHMARKS.md) |
-| 1. Core solver | Checkpoints 1 (1D elastic bar) and 2 (rigid-wall impact) pass |
+| 1. Core solver | Checkpoints 1 (1D elastic bar), 2 (rigid-wall impact) and 3 (elastic–plastic bar) pass |
 | 2. GPU engine | Not started |
 | 3–8 | Not started |
 
@@ -22,6 +22,7 @@ yet, and nothing here is fit for safety certification.
 cargo run --release --bin case1_bar       # 1D elastic bar, frozen rows
 cargo run --release --bin case1_long_run  # 100 mode periods
 cargo run --release --bin case2_wall      # rigid-wall impact, penalty contact
+cargo run --release --bin case3_plastic_bar  # elastic-plastic bar
 cargo test --release                      # all limits, as tests
 ```
 
@@ -52,13 +53,17 @@ case2_wall (nel = 400, k_pen = EA/h)
 ```
 src/lib.rs               library root
 src/bar1d.rs             1D two-node bar element, lumped mass, explicit stepping, penalty wall
+src/plastic1d.rs         1D J2 plasticity, linear isotropic hardening, radial return
+src/plastic_bar.rs       1D bar with plasticity and lumped mass
 src/analytic.rs          closed-form solutions used as ground truth
 src/bin/case1_bar.rs     checkpoint 1 driver (frozen rows)
 src/bin/case1_long_run.rs checkpoint 1e driver (100 mode periods)
 src/bin/case2_wall.rs    checkpoint 2 driver (rigid-wall impact)
+src/bin/case3_plastic_bar.rs checkpoint 3 driver (elastic-plastic bar)
 tests/checkpoint_1.rs    checkpoint 1 limits as tests
 tests/checkpoint_1_long_run.rs  long-run energy test
 tests/checkpoint_2.rs    checkpoint 2 limits as tests
+tests/checkpoint_3.rs    checkpoint 3 limits as tests
 BENCHMARKS.md            the scoreboard, pass limits, and what is still open
 ```
 
@@ -82,6 +87,11 @@ BENCHMARKS.md            the scoreboard, pass limits, and what is still open
 - **Contact.** A conservative penalty spring at the left end. It adds its
   energy to the total; it does not dissipate. The force trace rings, which is
   reported and not failed — the limit is on the time-averaged force.
+- **Plasticity.** 1D J2 with linear isotropic hardening, resolved by radial
+  return. The state stores signed `eps_p` as well as accumulated `alpha`, because
+  `alpha = integral |d eps_p|` cannot be inverted once loading reverses. The
+  plastic dissipation is `sigma_y0 alpha + 0.5 H alpha^2` per unit volume — the
+  half is easy to drop and wrong if dropped.
 
 ## What this is not
 
