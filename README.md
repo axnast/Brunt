@@ -3,20 +3,23 @@
 An open-source crash and impact simulation core. Rust, explicit, CPU-first with
 GPU-ready data layout. Apache-2.0.
 
-This repository is at **Stage 0/1**: the scoreboard exists, and four
+This repository is at **Stage 0/1**: the scoreboard exists, and five
 verification checkpoints have been attempted. Checkpoints 1–3 pass; checkpoint 4
 (shell patch tests) passes four of its five case groups and **fails one
 sub-check**, reported in `BENCHMARKS.md`. Its bending-convergence row passes its
 frozen limits but the pass is not second-order convergence, and that is recorded
-next to it. Nothing here is validated against a physical test yet, and nothing
-here is fit for safety certification.
+next to it. Checkpoint 5 (solid patch tests, hex8) passes A–D for both
+integration schemes and fails one frozen limit in case E that is below the
+element's interpolation floor; case F passes but cannot detect locking. Nothing
+here is validated against a physical test yet, and nothing here is fit for
+safety certification.
 
 ## Status
 
 | Stage | State |
 | --- | --- |
 | 0. Scoreboard | Started — [`BENCHMARKS.md`](BENCHMARKS.md) |
-| 1. Core solver | Checkpoints 1 (1D elastic bar), 2 (rigid-wall impact) and 3 (elastic–plastic bar) pass; checkpoint 4 (shell patch) passes A, B, D, E and the curvature rows of C, fails C's transverse-shear row; bending convergence passes its limits, qualified |
+| 1. Core solver | Checkpoints 1 (1D elastic bar), 2 (rigid-wall impact) and 3 (elastic–plastic bar) pass; checkpoint 4 (shell patch) passes A, B, D, E and the curvature rows of C, fails C's transverse-shear row; bending convergence passes its limits, qualified; checkpoint 5 (solid patch, hex8) passes A–D both schemes, case E order passes but its `16^3` limit is below the interpolation floor, case F passes vacuously |
 | 2. GPU engine | Not started |
 | 3–8 | Not started |
 
@@ -29,6 +32,8 @@ cargo run --release --bin case2_wall      # rigid-wall impact, penalty contact
 cargo run --release --bin case3_plastic_bar  # elastic-plastic bar
 cargo run --release --bin case4_shell_patch  # shell patch tests (3D, 6 dof/node)
 cargo run --release --bin case4_plate_bending  # simply supported plate, convergence
+cargo run --release --bin case5_solid_patch      # solid patch tests A–D (hex8)
+cargo run --release --bin case5_solid_convergence  # solid cases E–F
 cargo test --release                      # all limits, as tests
 ```
 
@@ -70,7 +75,28 @@ case4_plate_bending (simply supported, L/t = 100, q = 1 kN/m^2)
   20     6.48599730e-4     +0.1019%        |error| rises again to 0.251% at 32
   24     6.48983091e-4     +0.1610%
   32     6.49566300e-4     +0.2510%
+
+case5_solid_patch (hex8, 2^3 mesh, 20% distortion)
+  A rigid body              PASS   energy 3.1e-32, force 4.5e-16
+  B constant strain         PASS   worst 3.6e-16 strain (F), 2.4e-16 (R)
+  C dilation                PASS   1.1e-13 vol, 1.1e-16 dev
+  D zero modes              PASS   6 both schemes, hourglass energy 5.385e-6 EV (R)
+
+case5_solid_convergence
+  E convergence (F / R)     order 2.013 / 2.041   (limit 1.9-2.1)  PASS
+                            err at 16^3 3.667e-3 / 4.010e-3 (limit 1e-3) FAIL
+                            L2 projection floor at 16^3 = 1.523e-3
+  F uniaxial strain         sigma_zz 0.00%, ratio 1.000  PASS (vacuous)
+  F bending probe           nu=0.4999 tip/EB: F 0.086 (8x2x2), 0.185 (16x4x4)
 ```
+
+Case 5's failing row is diagnosed in `BENCHMARKS.md`: the frozen `<= 1e-3` at
+`16^3` is below the `L2`-best trilinear approximation of the manufactured field
+(`1.523e-3`), so no hex8 can reach it; the measured errors sit between that floor
+and the nodal interpolant and the rate is correct. Case F's frozen uniaxial-strain
+row is a constant-strain state and cannot see locking; the bending probe added
+beside it shows the fully integrated element locking at `nu = 0.4999` (0.086 of
+Euler–Bernoulli).
 
 Case 4's failing row is diagnosed in `BENCHMARKS.md`: the element's shear
 operator is exactly zero for a shear-free field in its own frame, and the
@@ -96,7 +122,9 @@ src/bar1d.rs             1D two-node bar element, lumped mass, explicit stepping
 src/plastic1d.rs         1D J2 plasticity, linear isotropic hardening, radial return
 src/plastic_bar.rs       1D bar with plasticity and lumped mass
 src/shell_q4.rs          4-node Mindlin shell, 6 dof/node, co-rotational, MITC4 shear
-src/linalg3.rs           3D vectors, element frame, symmetric eigen helpers
+src/hex8.rs              8-node hexahedron, 3 dof/node, full and reduced integration
+src/solid_checks.rs      solid verification harness (cases A–F, interpolation floor)
+src/linalg3.rs           3D vectors, element frame, symmetric eigen helpers, sparse CSR/CG
 src/analytic.rs          closed-form solutions used as ground truth
 src/bin/case1_bar.rs     checkpoint 1 driver (frozen rows)
 src/bin/case1_long_run.rs checkpoint 1e driver (100 mode periods)
@@ -104,12 +132,16 @@ src/bin/case2_wall.rs    checkpoint 2 driver (rigid-wall impact)
 src/bin/case3_plastic_bar.rs checkpoint 3 driver (elastic-plastic bar)
 src/bin/case4_shell_patch.rs checkpoint 4 driver (shell patch tests)
 src/bin/case4_plate_bending.rs checkpoint 4 driver (plate bending convergence)
+src/bin/case5_solid_patch.rs checkpoint 5 driver (solid cases A–D)
+src/bin/case5_solid_convergence.rs checkpoint 5 driver (solid cases E–F)
 tests/checkpoint_1.rs    checkpoint 1 limits as tests
 tests/checkpoint_1_long_run.rs  long-run energy test
 tests/checkpoint_2.rs    checkpoint 2 limits as tests
 tests/checkpoint_3.rs    checkpoint 3 limits as tests
 tests/checkpoint_4.rs    checkpoint 4 limits as tests
+tests/checkpoint_5.rs    checkpoint 5 limits as tests
 docs/shell-patch-cases.md  shell cases and limits, frozen before implementation
+docs/solid-patch-cases.md  solid cases and limits, frozen before implementation
 BENCHMARKS.md            the scoreboard, pass limits, and what is still open
 ```
 

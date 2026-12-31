@@ -169,6 +169,86 @@ pub fn quad_frame(x: &[[f64; 3]; 4]) -> [[f64; 3]; 3] {
     [e1, e2, e3]
 }
 
+/// 3x3 matrix multiply.
+pub fn mat3_mul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut c = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            let mut s = 0.0;
+            for k in 0..3 {
+                s += a[i][k] * b[k][j];
+            }
+            c[i][j] = s;
+        }
+    }
+    c
+}
+
+/// 3x3 transpose.
+pub fn mat3_transpose(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut t = [[0.0f64; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            t[i][j] = a[j][i];
+        }
+    }
+    t
+}
+
+/// 3x3 determinant.
+pub fn mat3_det(a: &[[f64; 3]; 3]) -> f64 {
+    a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+}
+
+/// 3x3 inverse by cofactors. Panics if the matrix is singular.
+pub fn mat3_inv(a: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let d = mat3_det(a);
+    assert!(d.abs() > 1e-300, "singular 3x3 matrix");
+    let mut inv = [[0.0f64; 3]; 3];
+    inv[0][0] = (a[1][1] * a[2][2] - a[1][2] * a[2][1]) / d;
+    inv[0][1] = (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / d;
+    inv[0][2] = (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / d;
+    inv[1][0] = (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / d;
+    inv[1][1] = (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / d;
+    inv[1][2] = (a[0][2] * a[1][0] - a[0][0] * a[1][2]) / d;
+    inv[2][0] = (a[1][0] * a[2][1] - a[1][1] * a[2][0]) / d;
+    inv[2][1] = (a[0][1] * a[2][0] - a[0][0] * a[2][1]) / d;
+    inv[2][2] = (a[0][0] * a[1][1] - a[0][1] * a[1][0]) / d;
+    inv
+}
+
+/// Polar rotation factor of a 3x3 matrix, by the Higham iteration
+/// `R <- (R + R^{-T}) / 2`. Converges quadratically for `det F > 0`.
+///
+/// Used by the corotational solid: the frame is the rotation of the element's
+/// deformation gradient, so a finite rigid rotation produces zero local strain.
+pub fn polar_rotation(f: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut r = *f;
+    for _ in 0..30 {
+        let inv = mat3_inv(&r);
+        let invt = mat3_transpose(&inv);
+        let mut next = [[0.0f64; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                next[i][j] = 0.5 * (r[i][j] + invt[i][j]);
+            }
+        }
+        let mut change = 0.0f64;
+        for i in 0..3 {
+            for j in 0..3 {
+                change = change.max((next[i][j] - r[i][j]).abs());
+            }
+        }
+        r = next;
+        if change < 1e-16 {
+            break;
+        }
+    }
+    r
+}
+
 /// Number of eigenvalues of a symmetric matrix below `tol_rel * max_eigenvalue`.
 ///
 /// Cyclic Jacobi on a dense symmetric matrix. Only used for small verification
@@ -269,6 +349,158 @@ pub fn cholesky_solve(a: &mut [f64], b: &[f64], n: usize) -> Option<Vec<f64>> {
         y[i] = s / a[i * n + i];
     }
     Some(y)
+}
+
+/// A sparse symmetric matrix in row-major CSR, with a diagonal preconditioner
+/// and a Jacobi-preconditioned conjugate gradient solve.
+///
+/// Only used by the verification drivers (convergence, near-incompressible);
+/// the production path never solves a global system. Kept dependency-free and
+/// deterministic, like everything else here.
+pub struct Csr {
+    pub n: usize,
+    pub row_ptr: Vec<usize>,
+    pub col: Vec<usize>,
+    pub val: Vec<f64>,
+}
+
+impl Csr {
+    /// Build from an `n x n` dense matrix, dropping entries below `tol * max`.
+    pub fn from_dense(a: &[f64], n: usize, tol: f64) -> Self {
+        let mut max = 0.0f64;
+        for v in a.iter() {
+            max = max.max(v.abs());
+        }
+        let cutoff = tol * max;
+        let mut row_ptr = vec![0usize; n + 1];
+        let mut col = Vec::new();
+        let mut val = Vec::new();
+        for i in 0..n {
+            for j in 0..n {
+                let v = a[i * n + j];
+                if v.abs() > cutoff {
+                    col.push(j);
+                    val.push(v);
+                }
+            }
+            row_ptr[i + 1] = col.len();
+        }
+        Self {
+            n,
+            row_ptr,
+            col,
+            val,
+        }
+    }
+
+    /// Build from per-row `(column, value)` lists, summing duplicate columns
+    /// and sorting each row by column.
+    ///
+    /// This is the assembly path the verification drivers use: a `16^3` mesh has
+    /// `3 * 17^3 = 14739` dofs, whose dense matrix is 1.7 GB, while the sparse
+    /// matrix is ~2% dense.
+    pub fn from_rows(n: usize, mut rows: Vec<Vec<(usize, f64)>>) -> Self {
+        let mut row_ptr = vec![0usize; n + 1];
+        let mut col = Vec::new();
+        let mut val = Vec::new();
+        for i in 0..n {
+            rows[i].sort_by_key(|&(c, _)| c);
+            let mut last: Option<usize> = None;
+            for &(c, v) in rows[i].iter() {
+                if last == Some(c) {
+                    *val.last_mut().unwrap() += v;
+                } else {
+                    col.push(c);
+                    val.push(v);
+                    last = Some(c);
+                }
+            }
+            row_ptr[i + 1] = col.len();
+        }
+        Self {
+            n,
+            row_ptr,
+            col,
+            val,
+        }
+    }
+
+    /// `y = A x`.
+    pub fn mul(&self, x: &[f64], y: &mut [f64]) {
+        for i in 0..self.n {
+            let mut s = 0.0;
+            for k in self.row_ptr[i]..self.row_ptr[i + 1] {
+                s += self.val[k] * x[self.col[k]];
+            }
+            y[i] = s;
+        }
+    }
+
+    /// Diagonal entries.
+    pub fn diagonal(&self) -> Vec<f64> {
+        let mut d = vec![0.0; self.n];
+        for i in 0..self.n {
+            for k in self.row_ptr[i]..self.row_ptr[i + 1] {
+                if self.col[k] == i {
+                    d[i] = self.val[k];
+                }
+            }
+        }
+        d
+    }
+
+    /// Jacobi-preconditioned conjugate gradient. Returns the solution and the
+    /// relative residual `|r| / |b|`.
+    pub fn cg(&self, b: &[f64], tol: f64, max_iter: usize) -> (Vec<f64>, f64) {
+        let n = self.n;
+        let diag = self.diagonal();
+        let mut x = vec![0.0; n];
+        let mut r = b.to_vec();
+        let mut z = vec![0.0; n];
+        let mut p = vec![0.0; n];
+        let mut ap = vec![0.0; n];
+        let bnorm = b.iter().fold(0.0f64, |a, v| a.max(v.abs())).max(1e-300);
+        for i in 0..n {
+            z[i] = r[i] / diag[i];
+            p[i] = z[i];
+        }
+        let mut rz = 0.0;
+        for i in 0..n {
+            rz += r[i] * z[i];
+        }
+        let mut rel = 1.0;
+        for _ in 0..max_iter {
+            self.mul(&p, &mut ap);
+            let mut pap = 0.0;
+            for i in 0..n {
+                pap += p[i] * ap[i];
+            }
+            if pap <= 0.0 {
+                break;
+            }
+            let alpha = rz / pap;
+            for i in 0..n {
+                x[i] += alpha * p[i];
+                r[i] -= alpha * ap[i];
+            }
+            let rnorm = r.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            rel = rnorm / bnorm;
+            if rel < tol {
+                break;
+            }
+            let mut rz_new = 0.0;
+            for i in 0..n {
+                z[i] = r[i] / diag[i];
+                rz_new += r[i] * z[i];
+            }
+            let beta = rz_new / rz;
+            for i in 0..n {
+                p[i] = z[i] + beta * p[i];
+            }
+            rz = rz_new;
+        }
+        (x, rel)
+    }
 }
 
 #[allow(clippy::needless_range_loop)]

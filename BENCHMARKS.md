@@ -37,13 +37,13 @@ down before the first solver run. Never tune on a sealed case.
 | Shell patch test | hourglass modes and zero-energy modes | 6 zero modes, stabilised | **pass** energy 0.427 EV, 6 modes |
 | Shell patch test | finite rotation, objectivity to `pi/2` | zero energy, zero force | **pass** 1.1e-31 / 4.4e-15 |
 | Shell patch test | bending convergence, thin plate | ≤ 3% at 16×16, rate ≥ 1.8 | **pass, qualified** 0.021% at 16×16, rate 3.38 — see the qualification below |
-| Solid patch test | 6 rigid-body motions, `theta` to `pi/2`, regular + distorted | zero energy, zero force | not started |
-| Solid patch test | constant strain, uniaxial / biaxial / shear / triaxial | exact, regular + distorted | not started |
-| Solid patch test | pure dilation | exact, zero deviatoric | not started |
-| Solid patch test | spurious modes, free `2^3` and `3^3` | exactly 6 | not started |
-| Solid patch test | hourglass energy, reduced scheme | `> 0` | not started |
-| Solid patch test | convergence, manufactured solution | order 1.9 – 2.1, `<= 1e-3` at `16^3` | not started |
-| Solid patch test | near-incompressible, `nu = 0.4999` | `<= 5%`, locking ratio `>= 0.8` | not started |
+| Solid patch test | 6 rigid-body motions, `theta` to `pi/2`, regular + distorted | zero energy, zero force | **pass** 3.1e-32 / 4.5e-16 (F), 3.1e-32 / 4.6e-16 (R) |
+| Solid patch test | constant strain, uniaxial / biaxial / shear / triaxial | exact, regular + distorted | **pass** worst 3.6e-16 strain, 2.6e-12 stress, 2.5e-13 energy |
+| Solid patch test | pure dilation | exact, zero deviatoric | **pass** 1.1e-13 vol, 1.1e-16 dev, 2.2e-13 energy |
+| Solid patch test | spurious modes, free `2^3` and `3^3` | exactly 6 | **pass** 6 zero modes both schemes |
+| Solid patch test | hourglass energy, reduced scheme | `> 0` | **pass** 5.385e-6 EV (F: 1.154e-6 EV) |
+| Solid patch test | convergence, manufactured solution | order 1.9 – 2.1, `<= 1e-3` at `16^3` | **fail (limit), pass (order)** 2.01 / 2.04; err 3.67e-3 / 4.01e-3 — limit below the 1.52e-3 interpolation floor |
+| Solid patch test | near-incompressible, `nu = 0.4999` | `<= 5%`, locking ratio `>= 0.8` | **pass, vacuous** 0.00%, ratio 1.000 — uniaxial strain is constant-strain; bending probe locks (0.086) |
 
 Hardware for the rows above: Ryzen 5 5500U, 16 GB, Windows, `rustc 1.99.0`,
 release build.
@@ -223,6 +223,73 @@ Rows A–F: rigid-body motion to `pi/2`; constant strain (uniaxial, biaxial,
 shear, triaxial) on regular and distorted meshes; pure dilation; spurious modes
 and hourglass energy; convergence on a manufactured solution; near-incompressible
 response.
+
+### Case 5, as run
+
+Element: `src/hex8.rs`, 8-node trilinear hexahedron, 3 dof per node, isoparametric,
+corotational. Two integration schemes: **F** = 2×2×2 Gauss, **R** = 1-point
+centre Gauss with Flanagan–Belytschko hourglass control. Verification harness
+in `src/solid_checks.rs`; drivers `case5_solid_patch` (A–D) and
+`case5_solid_convergence` (E–F); tests `tests/checkpoint_5.rs` (12 tests).
+
+| Row | Scheme | Limit | Measured |
+| --- | --- | --- | --- |
+| A rigid body | F / R | `<= 1e-12` energy, `<= 1e-9` force | 3.09e-32 / 4.51e-16, 3.13e-32 / 4.64e-16 — **pass** |
+| B constant strain | F / R | `<= 1e-10` strain, `<= 1e-8` stress, `<= 1e-8` energy | worst 3.58e-16 strain, 2.56e-12 stress, 2.49e-13 energy — **pass** |
+| C pure dilation | F / R | `<= 1e-10` vol, `<= 1e-10` dev, `<= 1e-8` energy | 1.79e-13 vol, 1.11e-16 dev, 2.20e-13 energy — **pass** |
+| D spurious modes | F / R | exactly 6 zero modes on `2^3`, `3^3` | 6, 6 — **pass** |
+| D hourglass energy | R | `> 0` | 5.385e-6 EV — **pass** |
+| E order | F / R | 1.9 – 2.1 | 2.013, 2.041 — **pass** |
+| E `16^3` error | F / R | `<= 1e-3` | 3.667e-3, 4.010e-3 — **fail**, see below |
+| F `sigma_zz` | F / R | `<= 5%` | 0.00% — **pass** |
+| F locking ratio | F / R | `>= 0.8` | 1.000 — **pass** |
+
+**Case E's `16^3` limit is below the interpolation floor.** The `L2`-best
+trilinear approximation of the manufactured field on the `16^3` mesh has error
+`1.523e-3` (computed by `projection_floor`, 3×3×3 quadrature). No hex8 solution
+can do better than its own `L2` projection onto the discrete space, so the frozen
+`<= 1e-3` cannot be met by any implementation of this element. The FE errors,
+3.667e-3 (F) and 4.010e-3 (R), are *below* the nodal-interpolant error
+4.809e-3 and above the projection floor, as expected. The order is correct
+(2.01, 2.04) and the error falls at the theoretical rate. The limit is the
+defect; it is left frozen, the failure is reported, and the fix is to re-freeze
+the `16^3` threshold against the floor (or move it to a mesh where `1e-3` is
+reachable, `n >= 20` by the `h^2` scaling) — not to loosen it silently.
+
+**Case F passes but cannot see locking.** The frozen row is uniaxial strain with
+`nu = 0.4999`. Uniaxial strain is a constant-strain state, which hex8 represents
+exactly at any `nu`, so both schemes give `sigma_zz` error 0.00% and ratio 1.000.
+It cannot distinguish a locking element from an unlocked one. A bending probe
+added alongside (`cantilever_tip_ratio`, not a frozen row) shows the fully
+integrated element locking as expected: tip deflection relative to
+Euler–Bernoulli is 0.086 at `8×2×2` and 0.185 at `16×4×4`, an order of magnitude
+below theory and still recovering with refinement. The reduced scheme is also
+stiff there (0.052 / 0.296) because the hourglass coefficient is on the
+dilatational modulus; that is reported, not tuned.
+
+**Corrections made during bring-up, all in the element or the driver, none to a
+frozen limit:**
+
+- `dN/dx = J^{-T} dN/dxi`, not `J^{-1} dN/dxi`. The transpose is invisible on a
+  cube (symmetric Jacobian) and gives `5.7e-4` error on a sheared element. This
+  is what made the distorted B and C rows fail in the first run.
+- `local_dofs` uses `R^T (x_cur - c_cur) - (x_ref - c_ref)`, not `R^T u`; the
+  latter is `O(theta)` for a rigid rotation.
+- The hourglass modes are the computed null space of `{1, x, y, z}` at the nodes,
+  not guessed patterns. `xi^2 - 1` is zero at every node (all nodes sit at
+  `xi = +-1`); an odd pattern is a rigid reflection with zero strain.
+- The hourglass coefficient is `(lambda + 2 mu) V`, not `(lambda + 2 mu) V / 8`,
+  because the modes are orthonormal (`sum h^2 = 1`) rather than raw `+-1`
+  (`sum h^2 = 8`). The first version was 8× too soft.
+- The case D checkerboard probe is `u_x = xi eta` at amplitude `1e-3`; unit
+  amplitude inverts the element and reads as zero energy.
+- The driver's strain error is absolute, as frozen, not divided by the strain
+  scale.
+
+**Reduced integration on distorted meshes passes the constant-strain row**, which
+the frozen doc predicted it would fail (the Belytschko–Tsay failure mode). With
+the correct `J^{-T}`, the centre-point `B` of a distorted hex does reproduce a
+constant strain; the prediction is recorded here as a discrepancy, not a defect.
 
 ### Case 4, shell patch tests — limits frozen before implementation
 

@@ -34,7 +34,18 @@ path = "src/bin/case4_shell_patch.rs"
 name = "case4_plate_bending"
 path = "src/bin/case4_plate_bending.rs"
 
+[[bin]]
+name = "case5_solid_patch"
+path = "src/bin/case5_solid_patch.rs"
+
+[[bin]]
+name = "case5_solid_convergence"
+path = "src/bin/case5_solid_convergence.rs"
+
 [dependencies]
 
 [profile.release]
 debug = true
+
+
+
