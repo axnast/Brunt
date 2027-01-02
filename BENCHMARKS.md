@@ -263,9 +263,16 @@ It cannot distinguish a locking element from an unlocked one. A bending probe
 added alongside (`cantilever_tip_ratio`, not a frozen row) shows the fully
 integrated element locking as expected: tip deflection relative to
 Euler–Bernoulli is 0.086 at `8×2×2` and 0.185 at `16×4×4`, an order of magnitude
-below theory and still recovering with refinement. The reduced scheme is also
-stiff there (0.052 / 0.296) because the hourglass coefficient is on the
-dilatational modulus; that is reported, not tuned.
+below theory and still recovering with refinement. The reduced scheme locks
+harder still (0.052 / 0.296). The cause is the hourglass coefficient: it scales
+with `lambda + 2 mu`, which diverges as `nu -> 1/2`, so the stabilisation itself
+locks. Sweeping the hourglass scale at `nu = 0.4999`, `8×2×2`: 1.0 -> 0.052,
+0.1 -> 0.220, 0.01 -> 0.841. The fix (not applied) is to base the coefficient on
+the shear modulus `mu`, since the hourglass modes are deviatoric.
+
+Both defective rows are written up as a deliberate proposal in
+[`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md): the frozen
+rows stay frozen, the proposal records what they should become and why.
 
 **Corrections made during bring-up, all in the element or the driver, none to a
 frozen limit:**

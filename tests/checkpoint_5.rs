@@ -11,7 +11,7 @@
 use axn::hex8::Integration;
 use axn::solid_checks::{
     case_a, case_b, case_b_rotation, case_c, case_d, case_f_uniaxial_strain,
-    cantilever_tip_ratio, projection_floor, solve_manufactured, NU,
+    cantilever_tip_ratio, cantilever_tip_ratio_hg, projection_floor, solve_manufactured, NU,
 };
 
 const FULL: Integration = Integration::Full;
@@ -230,5 +230,30 @@ fn f_locking_probe_bending_is_not_locked_at_nu_0p4999() {
     assert!(
         locked_fine.abs() < 0.25,
         "full integration bending at nu=0.4999 is no longer locked: {locked_fine:.3}"
+    );
+}
+
+/// The reduced scheme's locking at `nu -> 1/2` is caused by the hourglass
+/// coefficient, not by the integration: the coefficient scales with
+/// `lambda + 2 mu`, which diverges as `nu -> 1/2`, so the stabilisation itself
+/// becomes stiff enough to lock the bending response.
+///
+/// This pins the mechanism, so if the coefficient is rebased on the shear
+/// modulus (the proposed fix in `docs/solid-refreeze-proposal.md`) the sweep
+/// changes and this test notices.
+#[test]
+fn f_reduced_locking_is_the_hourglass_coefficient() {
+    // Softening the stabilisation unlocks the element at nu = 0.4999.
+    let stiff = cantilever_tip_ratio_hg(0.4999, REDUCED, 8, 2, 2, 1.0);
+    let soft = cantilever_tip_ratio_hg(0.4999, REDUCED, 8, 2, 2, 0.01);
+    assert!(stiff.abs() < 0.1, "stiff hourglass is no longer locking: {stiff:.3}");
+    assert!(soft.abs() > 0.7, "soft hourglass is still locking: {soft:.3}");
+    assert!(
+        (stiff.abs() - 0.052).abs() < 0.01,
+        "hourglass scale 1.0 ratio moved: {stiff:.3}"
+    );
+    assert!(
+        (soft.abs() - 0.841).abs() < 0.05,
+        "hourglass scale 0.01 ratio moved: {soft:.3}"
     );
 }

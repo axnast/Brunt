@@ -21,10 +21,15 @@ pub const AMP: f64 = 1e-4;
 
 /// Material for the solid cases.
 pub fn material(nu: f64) -> SolidMaterial {
+    material_hg(nu, 1.0)
+}
+
+/// Material with an explicit hourglass scale, for the locking diagnostics.
+pub fn material_hg(nu: f64, hourglass_scale: f64) -> SolidMaterial {
     SolidMaterial {
         e_mod: E,
         nu,
-        hourglass_scale: 1.0,
+        hourglass_scale,
     }
 }
 
@@ -996,6 +1001,19 @@ pub fn case_d(n: usize, integration: Integration) -> (usize, f64) {
 /// Returns the tip deflection divided by the Euler–Bernoulli value
 /// `F L^3 / (3 E I)`.
 pub fn cantilever_tip_ratio(nu: f64, integration: Integration, nx: usize, ny: usize, nz: usize) -> f64 {
+    cantilever_tip_ratio_hg(nu, integration, nx, ny, nz, 1.0)
+}
+
+/// As `cantilever_tip_ratio`, with an explicit hourglass scale (ignored by the
+/// fully integrated scheme).
+pub fn cantilever_tip_ratio_hg(
+    nu: f64,
+    integration: Integration,
+    nx: usize,
+    ny: usize,
+    nz: usize,
+    hourglass_scale: f64,
+) -> f64 {
     let (lx, ly, lz) = (1.0f64, 0.2f64, 0.1f64);
     let hx = lx / nx as f64;
     let hy = ly / ny as f64;
@@ -1029,7 +1047,7 @@ pub fn cantilever_tip_ratio(nu: f64, integration: Integration, nx: usize, ny: us
         }
     }
     let ndof = x.len() * NDOF;
-    let mat = material(nu);
+    let mat = material_hg(nu, hourglass_scale);
     let mut rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); ndof];
     for h in hexes.iter() {
         let x0 = [

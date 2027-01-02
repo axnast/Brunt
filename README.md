@@ -96,7 +96,10 @@ Case 5's failing row is diagnosed in `BENCHMARKS.md`: the frozen `<= 1e-3` at
 and the nodal interpolant and the rate is correct. Case F's frozen uniaxial-strain
 row is a constant-strain state and cannot see locking; the bending probe added
 beside it shows the fully integrated element locking at `nu = 0.4999` (0.086 of
-Euler–Bernoulli).
+Euler–Bernoulli), and the reduced scheme locking through its hourglass
+coefficient, which scales with `lambda + 2 mu`. Proposed replacements for both
+defective rows are in [`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md);
+the frozen rows are unchanged.
 
 Case 4's failing row is diagnosed in `BENCHMARKS.md`: the element's shear
 operator is exactly zero for a shear-free field in its own frame, and the
@@ -142,6 +145,7 @@ tests/checkpoint_4.rs    checkpoint 4 limits as tests
 tests/checkpoint_5.rs    checkpoint 5 limits as tests
 docs/shell-patch-cases.md  shell cases and limits, frozen before implementation
 docs/solid-patch-cases.md  solid cases and limits, frozen before implementation
+docs/solid-refreeze-proposal.md  proposed replacement for two defective solid rows
 BENCHMARKS.md            the scoreboard, pass limits, and what is still open
 ```
 
