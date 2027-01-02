@@ -135,9 +135,10 @@ fn d_hourglass_energy_positive_for_reduced() {
     let (_, e_hg) = case_d(2, REDUCED);
     assert!(e_hg > 0.0, "reduced scheme hourglass energy {e_hg:.3e} is not positive");
     // The checkerboard must be the mode the stabilisation exists to control, so
-    // the energy is reported, not just its sign.
-    assert!((e_hg - 5.385e-6).abs() < 2e-7, "hourglass energy moved: {e_hg:.3e}");
-    // The full scheme has no hourglass term: the same pattern is ordinary strain.
+    // the energy is reported, not just its sign. It is 1.538e-6 EV with the
+    // shear-modulus coefficient (was 5.385e-6 with the dilatational one); the
+    // full scheme has no hourglass term, so the same pattern is ordinary strain.
+    assert!((e_hg - 1.538e-6).abs() < 2e-7, "hourglass energy moved: {e_hg:.3e}");
     let (_, e_full) = case_d(2, FULL);
     assert!((e_full - 1.154e-6).abs() < 1e-7, "full checkerboard energy moved: {e_full:.3e}");
 }
@@ -233,27 +234,37 @@ fn f_locking_probe_bending_is_not_locked_at_nu_0p4999() {
     );
 }
 
-/// The reduced scheme's locking at `nu -> 1/2` is caused by the hourglass
-/// coefficient, not by the integration: the coefficient scales with
-/// `lambda + 2 mu`, which diverges as `nu -> 1/2`, so the stabilisation itself
-/// becomes stiff enough to lock the bending response.
+/// The reduced scheme no longer locks at `nu -> 1/2`: the hourglass coefficient
+/// is based on the shear modulus `mu`, so it stays finite as `nu -> 1/2`.
 ///
-/// This pins the mechanism, so if the coefficient is rebased on the shear
-/// modulus (the proposed fix in `docs/solid-refreeze-proposal.md`) the sweep
-/// changes and this test notices.
+/// With the previous dilatational coefficient (`lambda + 2 mu`) the reduced
+/// scheme locked hard: tip deflection `0.052` of Euler–Bernoulli at
+/// `nu = 0.4999`, `8x2x2`, and softening the scale to `0.01` restored it to
+/// `0.841`. The shear-modulus coefficient removes the locking entirely
+/// (`1.324` / `1.074`), and the result is now essentially independent of `nu`,
+/// which is the correct beam behaviour.
 #[test]
-fn f_reduced_locking_is_the_hourglass_coefficient() {
-    // Softening the stabilisation unlocks the element at nu = 0.4999.
-    let stiff = cantilever_tip_ratio_hg(0.4999, REDUCED, 8, 2, 2, 1.0);
-    let soft = cantilever_tip_ratio_hg(0.4999, REDUCED, 8, 2, 2, 0.01);
-    assert!(stiff.abs() < 0.1, "stiff hourglass is no longer locking: {stiff:.3}");
-    assert!(soft.abs() > 0.7, "soft hourglass is still locking: {soft:.3}");
+fn f_reduced_scheme_does_not_lock_with_shear_modulus_hourglass() {
+    for (nu, want8, want16) in [(0.3, 1.332, 1.087), (0.45, 1.327, 1.079), (0.4999, 1.324, 1.074)] {
+        let r8 = cantilever_tip_ratio_hg(nu, REDUCED, 8, 2, 2, 1.0);
+        let r16 = cantilever_tip_ratio_hg(nu, REDUCED, 16, 4, 4, 1.0);
+        assert!(
+            r8.abs() > 0.8,
+            "reduced scheme locks at nu={nu}: {r8:.3}"
+        );
+        assert!(
+            (r8.abs() - want8).abs() < 0.03,
+            "nu={nu} 8x2x2 ratio moved: {r8:.3}"
+        );
+        assert!(
+            (r16.abs() - want16).abs() < 0.03,
+            "nu={nu} 16x4x4 ratio moved: {r16:.3}"
+        );
+    }
+    // The fully integrated scheme still locks — that is what case F detects.
+    let locked = cantilever_tip_ratio(0.4999, FULL, 8, 2, 2);
     assert!(
-        (stiff.abs() - 0.052).abs() < 0.01,
-        "hourglass scale 1.0 ratio moved: {stiff:.3}"
-    );
-    assert!(
-        (soft.abs() - 0.841).abs() < 0.05,
-        "hourglass scale 0.01 ratio moved: {soft:.3}"
+        locked.abs() < 0.15,
+        "full integration is no longer locking at nu=0.4999: {locked:.3}"
     );
 }

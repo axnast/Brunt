@@ -451,11 +451,21 @@ impl Hex8 {
     /// i.e. the reduced scheme was *softer* than the fully integrated one for
     /// the very mode the stabilisation exists to control.
     ///
+    /// The modulus is the **shear** modulus, not the dilatational one. The four
+    /// hourglass modes are deviatoric — their mean volumetric strain is zero —
+    /// so the stiffness that resists them is `mu`. Scaling with
+    /// `lambda + 2 mu` makes the stabilisation diverge as `nu -> 1/2`, and the
+    /// element then locks in bending: measured tip deflection of a cantilever
+    /// at `nu = 0.4999` was `0.052` of Euler–Bernoulli at `8x2x2`, and dropping
+    /// the hourglass scale to `0.01` restored it to `0.841`. With the shear
+    /// modulus the coefficient stays finite as `nu -> 1/2` and the reduced
+    /// scheme no longer locks; the fully integrated scheme still does, which is
+    /// the behaviour case F is meant to detect.
+    ///
     /// `hourglass_scale` is the exposed knob; `1.0` is the FB default.
     fn hourglass_coefficient(&self) -> f64 {
-        let l = self.material.lambda();
         let mu = self.material.mu();
-        self.material.hourglass_scale * (l + 2.0 * mu) * self.volume
+        self.material.hourglass_scale * mu * self.volume
     }
 
     /// Generalised hourglass displacements, `[mode][direction]`.

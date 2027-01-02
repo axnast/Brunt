@@ -80,14 +80,15 @@ case5_solid_patch (hex8, 2^3 mesh, 20% distortion)
   A rigid body              PASS   energy 3.1e-32, force 4.5e-16
   B constant strain         PASS   worst 3.6e-16 strain (F), 2.4e-16 (R)
   C dilation                PASS   1.1e-13 vol, 1.1e-16 dev
-  D zero modes              PASS   6 both schemes, hourglass energy 5.385e-6 EV (R)
+  D zero modes              PASS   6 both schemes, hourglass energy 1.538e-6 EV (R)
 
 case5_solid_convergence
-  E convergence (F / R)     order 2.013 / 2.041   (limit 1.9-2.1)  PASS
-                            err at 16^3 3.667e-3 / 4.010e-3 (limit 1e-3) FAIL
+  E convergence (F / R)     order 2.013 / 2.007   (limit 1.9-2.1)  PASS
+                            err at 16^3 3.667e-3 / 3.997e-3 (limit 1e-3) FAIL
                             L2 projection floor at 16^3 = 1.523e-3
   F uniaxial strain         sigma_zz 0.00%, ratio 1.000  PASS (vacuous)
   F bending probe           nu=0.4999 tip/EB: F 0.086 (8x2x2), 0.185 (16x4x4)
+                                             R 1.324 (8x2x2), 1.074 (16x4x4)
 ```
 
 Case 5's failing row is diagnosed in `BENCHMARKS.md`: the frozen `<= 1e-3` at
@@ -96,9 +97,11 @@ Case 5's failing row is diagnosed in `BENCHMARKS.md`: the frozen `<= 1e-3` at
 and the nodal interpolant and the rate is correct. Case F's frozen uniaxial-strain
 row is a constant-strain state and cannot see locking; the bending probe added
 beside it shows the fully integrated element locking at `nu = 0.4999` (0.086 of
-Euler–Bernoulli), and the reduced scheme locking through its hourglass
-coefficient, which scales with `lambda + 2 mu`. Proposed replacements for both
-defective rows are in [`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md);
+Euler–Bernoulli). The reduced scheme's locking was traced to its hourglass
+coefficient scaling with `lambda + 2 mu`; rebasing it on the shear modulus `mu`
+unlocks the reduced scheme completely (1.324 at `nu = 0.4999`), and the fully
+integrated scheme still locks as case F intends. Proposed replacements for the
+two defective rows are in [`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md);
 the frozen rows are unchanged.
 
 Case 4's failing row is diagnosed in `BENCHMARKS.md`: the element's shear

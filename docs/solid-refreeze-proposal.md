@@ -1,9 +1,12 @@
 # Proposal to re-freeze two solid rows (E threshold, F locking measure)
 
-Status: **proposal, not applied**. The rows in `docs/solid-patch-cases.md` are
-frozen and stay frozen. This file records what the measurements say the two
-defective rows should be replaced with, so the decision is a deliberate,
-reviewed change rather than a silent edit after seeing a result.
+Status: the case F change **has been applied** — the hourglass coefficient now
+uses the shear modulus, which removed the reduced scheme's locking and is an
+element fix, not a limit change. The case E threshold is **still a proposal, not
+applied**. The rows in `docs/solid-patch-cases.md` are frozen and stay frozen.
+This file records what the two defective rows should be replaced with, so the
+decision is a deliberate, reviewed change rather than a silent edit after seeing
+a result.
 
 Both defects were found by the first run of `tests/checkpoint_5.rs`; neither is
 an element bug. Details and the full measurement table are in `BENCHMARKS.md`,
@@ -66,29 +69,49 @@ locking:
 | R | 0.4999 | **0.052** | **0.296** |
 
 The fully integrated element locks at `nu = 0.4999`, as expected, and recovers
-only slowly with refinement (0.086 -> 0.185). The reduced scheme locks harder
-still, and the cause is the hourglass coefficient: it scales with
+only slowly with refinement (0.086 -> 0.185). The reduced scheme locked harder
+still, and the cause was the hourglass coefficient: it scaled with
 `lambda + 2 mu`, which diverges as `nu -> 1/2`. Sweeping the hourglass scale at
 `nu = 0.4999`, 8×2×2: scale 1.0 -> 0.052, 0.1 -> 0.220, 0.01 -> 0.841. The
-stabilisation itself is locking. Proposed fix (not applied): base the hourglass
-coefficient on the shear modulus `mu` rather than the dilatational modulus, since
-the hourglass modes are deviatoric.
+stabilisation itself was locking.
 
-### Proposed replacement row
+### Applied fix (element, not a limit)
+
+The hourglass coefficient is now based on the shear modulus `mu` rather than
+`lambda + 2 mu`, since the four hourglass modes are deviatoric. The reduced
+scheme no longer locks:
+
+| `nu` | R, was (`lambda+2mu`) 8×2×2 / 16×4×4 | R, now (`mu`) 8×2×2 / 16×4×4 |
+| --- | --- | --- |
+| 0.3 | 1.290 / 1.085 | 1.332 / 1.087 |
+| 0.45 | — | 1.327 / 1.079 |
+| 0.4999 | **0.052 / 0.296** | **1.324 / 1.074** |
+
+The result is now essentially independent of `nu`, which is the correct beam
+behaviour. The fully integrated scheme still locks, and case F exists to detect
+that. Every other case 5 row is unchanged; the checkerboard hourglass energy
+fell from 5.385e-6 to 1.538e-6 EV.
+
+### Proposed replacement row (still not applied)
 
 | Measure | Proposed pass limit | Basis |
 | --- | --- | --- |
-| Bending locking probe, `nu = 0.4999`, tip deflection / Euler–Bernoulli, `8×2×2` | `>= 0.8` | a locking-free element approaches 1; F measures 0.086, R 0.052, both fail |
-| Same, `16×4×4` | `>= 0.8` | F 0.185, R 0.296, both fail; a mixed or B-bar element should pass |
-| Same, `nu = 0.3`, `8×2×2` | `>= 0.7` | sanity: F 0.847, R 1.290 — the element is fine away from `nu -> 1/2` |
+| Bending locking probe, `nu = 0.4999`, tip deflection / Euler–Bernoulli, `8×2×2` | `>= 0.8` | a locking-free element approaches 1; F measures 0.086 (fails), R now 1.324 (passes) |
+| Same, `16×4×4` | `>= 0.8` | F 0.185 (fails), R 1.074 (passes) |
+| Same, `nu = 0.3`, `8×2×2` | `>= 0.7` | sanity: F 0.847, R 1.332 — the element is fine away from `nu -> 1/2` |
 
-These limits are set so that the current displacement-based hex8 **fails**, as
-the frozen row intended, and a later mixed/B-bar formulation can be scored
-against the same numbers. They are proposed after the measurement, not before,
-so they are recorded here as a proposal and the frozen row is left untouched.
+These limits are set so that the fully integrated displacement-based hex8
+**fails**, as the frozen row intended, and a later mixed/B-bar formulation can be
+scored against the same numbers. They are proposed after the measurement, not
+before, so they are recorded here as a proposal and the frozen row is left
+untouched.
 
 ## What is not proposed
 
 No frozen limit is loosened in place. The frozen `1e-3` and the frozen
 uniaxial-strain row remain in `docs/solid-patch-cases.md` and in the tests; the
 tests pin the failure and the vacuous pass so that any change is visible.
+
+The case F element fix was applied to the *element*, not to a limit: the frozen
+row still reads as it did, still passes vacuously, and the bending probe beside
+it now shows the reduced scheme is unlocked.

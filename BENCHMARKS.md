@@ -41,7 +41,7 @@ down before the first solver run. Never tune on a sealed case.
 | Solid patch test | constant strain, uniaxial / biaxial / shear / triaxial | exact, regular + distorted | **pass** worst 3.6e-16 strain, 2.6e-12 stress, 2.5e-13 energy |
 | Solid patch test | pure dilation | exact, zero deviatoric | **pass** 1.1e-13 vol, 1.1e-16 dev, 2.2e-13 energy |
 | Solid patch test | spurious modes, free `2^3` and `3^3` | exactly 6 | **pass** 6 zero modes both schemes |
-| Solid patch test | hourglass energy, reduced scheme | `> 0` | **pass** 5.385e-6 EV (F: 1.154e-6 EV) |
+| Solid patch test | hourglass energy, reduced scheme | `> 0` | **pass** 1.538e-6 EV (F: 1.154e-6 EV) |
 | Solid patch test | convergence, manufactured solution | order 1.9 – 2.1, `<= 1e-3` at `16^3` | **fail (limit), pass (order)** 2.01 / 2.04; err 3.67e-3 / 4.01e-3 — limit below the 1.52e-3 interpolation floor |
 | Solid patch test | near-incompressible, `nu = 0.4999` | `<= 5%`, locking ratio `>= 0.8` | **pass, vacuous** 0.00%, ratio 1.000 — uniaxial strain is constant-strain; bending probe locks (0.086) |
 
@@ -238,7 +238,7 @@ in `src/solid_checks.rs`; drivers `case5_solid_patch` (A–D) and
 | B constant strain | F / R | `<= 1e-10` strain, `<= 1e-8` stress, `<= 1e-8` energy | worst 3.58e-16 strain, 2.56e-12 stress, 2.49e-13 energy — **pass** |
 | C pure dilation | F / R | `<= 1e-10` vol, `<= 1e-10` dev, `<= 1e-8` energy | 1.79e-13 vol, 1.11e-16 dev, 2.20e-13 energy — **pass** |
 | D spurious modes | F / R | exactly 6 zero modes on `2^3`, `3^3` | 6, 6 — **pass** |
-| D hourglass energy | R | `> 0` | 5.385e-6 EV — **pass** |
+| D hourglass energy | R | `> 0` | 1.538e-6 EV — **pass** |
 | E order | F / R | 1.9 – 2.1 | 2.013, 2.041 — **pass** |
 | E `16^3` error | F / R | `<= 1e-3` | 3.667e-3, 4.010e-3 — **fail**, see below |
 | F `sigma_zz` | F / R | `<= 5%` | 0.00% — **pass** |
@@ -263,16 +263,31 @@ It cannot distinguish a locking element from an unlocked one. A bending probe
 added alongside (`cantilever_tip_ratio`, not a frozen row) shows the fully
 integrated element locking as expected: tip deflection relative to
 Euler–Bernoulli is 0.086 at `8×2×2` and 0.185 at `16×4×4`, an order of magnitude
-below theory and still recovering with refinement. The reduced scheme locks
-harder still (0.052 / 0.296). The cause is the hourglass coefficient: it scales
-with `lambda + 2 mu`, which diverges as `nu -> 1/2`, so the stabilisation itself
-locks. Sweeping the hourglass scale at `nu = 0.4999`, `8×2×2`: 1.0 -> 0.052,
-0.1 -> 0.220, 0.01 -> 0.841. The fix (not applied) is to base the coefficient on
-the shear modulus `mu`, since the hourglass modes are deviatoric.
+below theory and still recovering with refinement.
 
-Both defective rows are written up as a deliberate proposal in
-[`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md): the frozen
-rows stay frozen, the proposal records what they should become and why.
+The reduced scheme locked through its hourglass coefficient, which originally
+scaled with `lambda + 2 mu` and so diverged as `nu -> 1/2`. Changing it to the
+shear modulus `mu` — the four hourglass modes are deviatoric, so `mu` is the
+modulus that resists them — removes the locking completely:
+
+| `nu` | scheme | 8×2×2 | 16×4×4 |
+| --- | --- | --- | --- |
+| 0.3 | F | 0.847 | 0.968 |
+| 0.3 | R (was, `lambda+2mu`) | 1.290 | 1.085 |
+| 0.3 | R (now, `mu`) | 1.332 | 1.087 |
+| 0.4999 | F | **0.086** | **0.185** |
+| 0.4999 | R (was, `lambda+2mu`) | **0.052** | **0.296** |
+| 0.4999 | R (now, `mu`) | 1.324 | 1.074 |
+
+The reduced scheme's result is now essentially independent of `nu`, which is the
+correct beam behaviour; the fully integrated scheme still locks, which is the
+behaviour case F exists to detect. The hourglass checkerboard energy fell from
+5.385e-6 to 1.538e-6 EV, and the zero-mode count and every other row are
+unchanged.
+
+The E threshold is still defective; its proposal is in
+[`docs/solid-refreeze-proposal.md`](docs/solid-refreeze-proposal.md), which also
+records the case F change that has now been applied.
 
 **Corrections made during bring-up, all in the element or the driver, none to a
 frozen limit:**
@@ -287,7 +302,9 @@ frozen limit:**
   `xi = +-1`); an odd pattern is a rigid reflection with zero strain.
 - The hourglass coefficient is `(lambda + 2 mu) V`, not `(lambda + 2 mu) V / 8`,
   because the modes are orthonormal (`sum h^2 = 1`) rather than raw `+-1`
-  (`sum h^2 = 8`). The first version was 8× too soft.
+  (`sum h^2 = 8`). The first version was 8× too soft. It was then rebased on
+  the shear modulus `mu` (see case F below): the modes are deviatoric, and the
+  dilatational modulus made the stabilisation lock as `nu -> 1/2`.
 - The case D checkerboard probe is `u_x = xi eta` at amplitude `1e-3`; unit
   amplitude inverts the element and reads as zero energy.
 - The driver's strain error is absolute, as frozen, not divided by the strain
